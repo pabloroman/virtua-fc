@@ -1,0 +1,133 @@
+// Grafana Alloy config for the VirtuaFC production box (Laravel Forge, native
+// Ubuntu: PostgreSQL, Redis, nginx, PHP-FPM and Supervisor workers on one host).
+//
+// Install to /etc/alloy/config.alloy. Secrets and host-specific paths come from
+// environment variables set in /etc/default/alloy (see ops/grafana/README.md),
+// so this file can live in git unchanged.
+//
+// Everything is shipped to Grafana Cloud. Only aggregates leave the server:
+// the product metrics in virtuafc-queries.yaml are counts, never rows.
+
+// ---------------------------------------------------------------------------
+// Destinations
+// ---------------------------------------------------------------------------
+
+prometheus.remote_write "grafana_cloud" {
+	endpoint {
+		url = sys.env("GCLOUD_PROM_URL")
+
+		basic_auth {
+			username = sys.env("GCLOUD_PROM_USER")
+			password = sys.env("GCLOUD_API_TOKEN")
+		}
+	}
+}
+
+loki.write "grafana_cloud" {
+	endpoint {
+		url = sys.env("GCLOUD_LOKI_URL")
+
+		basic_auth {
+			username = sys.env("GCLOUD_LOKI_USER")
+			password = sys.env("GCLOUD_API_TOKEN")
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Server: CPU, memory, disk, network
+// ---------------------------------------------------------------------------
+
+prometheus.exporter.unix "host" { }
+
+prometheus.scrape "host" {
+	targets         = prometheus.exporter.unix.host.targets
+	// This job name lets Grafana Cloud's prebuilt "Linux Server" integration
+	// dashboards pick the metrics up without extra configuration.
+	job_name        = "integrations/node_exporter"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+// ---------------------------------------------------------------------------
+// PostgreSQL: database health + VirtuaFC product metrics
+// ---------------------------------------------------------------------------
+
+prometheus.exporter.postgres "virtuafc" {
+	// e.g. postgresql://alloy_monitor:<password>@127.0.0.1:5432/<db>?sslmode=disable
+	data_source_names = [sys.env("VIRTUAFC_PG_DSN")]
+
+	// Active players, signups, funnel, failed jobs, stuck games. Each query is
+	// cached for a few minutes so a 60s scrape doesn't hammer the database.
+	custom_queries_config_path = "/etc/alloy/virtuafc-queries.yaml"
+}
+
+prometheus.scrape "postgres" {
+	targets         = prometheus.exporter.postgres.virtuafc.targets
+	job_name        = "integrations/postgres_exporter"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+// ---------------------------------------------------------------------------
+// Redis: memory, clients, and queue backlog
+// ---------------------------------------------------------------------------
+
+prometheus.exporter.redis "virtuafc" {
+	redis_addr = "127.0.0.1:6379"
+
+	// Laravel's Redis queues live in keys like
+	// "virtuafc_database_queues:gameplay" (pending, list) plus ":delayed" and
+	// ":reserved" (sorted sets). Exported as redis_key_size{key="..."}, which
+	// is how a stalled worker shows up: the gameplay backlog only grows.
+	check_keys = ["*queues:*"]
+}
+
+prometheus.scrape "redis" {
+	targets         = prometheus.exporter.redis.virtuafc.targets
+	job_name        = "integrations/redis_exporter"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+// ---------------------------------------------------------------------------
+// Laravel logs
+// ---------------------------------------------------------------------------
+
+local.file_match "laravel" {
+	path_targets = [{
+		// e.g. /home/forge/virtuafc.com/storage/logs/*.log — the glob covers
+		// both the "single" (laravel.log) and "daily" (laravel-YYYY-MM-DD.log)
+		// log channels.
+		"__path__" = sys.env("VIRTUAFC_LOG_GLOB"),
+		"job"      = "virtuafc/laravel",
+	}]
+}
+
+loki.source.file "laravel" {
+	targets    = local.file_match.laravel.targets
+	forward_to = [loki.process.laravel.receiver]
+}
+
+loki.process "laravel" {
+	// A Laravel entry starts with "[2026-12-13 10:00:00] production.ERROR: ..."
+	// and its stack trace spans many lines; glue them into one log entry.
+	stage.multiline {
+		firstline     = "^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\]"
+		max_wait_time = "3s"
+	}
+
+	// Pull the level out so errors can be filtered and counted:
+	// {job="virtuafc/laravel", level="ERROR"}
+	stage.regex {
+		expression = "^\\[[^\\]]+\\] \\w+\\.(?P<level>[A-Z]+):"
+	}
+
+	stage.labels {
+		values = {
+			level = "",
+		}
+	}
+
+	forward_to = [loki.write.grafana_cloud.receiver]
+}
