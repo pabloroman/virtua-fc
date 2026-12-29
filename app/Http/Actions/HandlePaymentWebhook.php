@@ -44,7 +44,7 @@ class HandlePaymentWebhook
         }
 
         if ($inviteService->hasAlreadyBeenInvited($email)) {
-            Log::info('Payment webhook: email already invited.', ['email' => $email]);
+            Log::info('Payment webhook: email already invited.', ['message_id' => $data['message_id'] ?? null]);
 
             return response()->json(['status' => 'ok']);
         }
@@ -52,14 +52,14 @@ class HandlePaymentWebhook
         $entry = WaitlistEntry::where('email', $email)->first();
 
         if (! $entry) {
-            Log::info('Payment webhook: email not on waitlist.', ['email' => $email]);
+            Log::info('Payment webhook: email not on waitlist.', ['message_id' => $data['message_id'] ?? null]);
 
             return response()->json(['status' => 'ok']);
         }
 
         $inviteService->invite($entry);
 
-        Log::info('Payment webhook: beta invite sent.', ['email' => $email]);
+        Log::info('Payment webhook: beta invite sent.', ['message_id' => $data['message_id'] ?? null]);
 
         return response()->json(['status' => 'ok']);
     }
