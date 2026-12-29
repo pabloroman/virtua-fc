@@ -15,10 +15,12 @@ Forge box (Ubuntu, native)                          Grafana Cloud (EU)
 └──────────────────────────────────────┘
 ```
 
-**Only aggregates leave the server.** The product metrics are `COUNT(...)`
+**What leaves the server.** The product metrics are aggregates: `COUNT(...)`
 queries run on the box by a read-only Postgres role that can't see emails,
 names, password hashes or job payloads. Grafana Cloud never connects to the
-database.
+database. Laravel logs are shipped line by line with email addresses redacted.
+Other personal data in a log entry (a name in an exception message, say) is
+**not** redacted, so keep it out of `Log::` calls.
 
 | File | Goes to | What it is |
 |---|---|---|
@@ -27,10 +29,9 @@ database.
 | `sql/monitoring-role.sql` | run once in `psql` | Read-only, column-scoped `alloy_monitor` role |
 | `dashboards/virtuafc-overview.json` | import in Grafana | The "VirtuaFC overview" dashboard |
 
-All of this was tested against Alloy v1.22.1, PostgreSQL 16 and Redis 7 before
-being committed: the config loads, the queries produce the expected numbers,
-and the role is refused on `users.email`, `games.player_name` and
-`failed_jobs.payload`.
+The config was validated with Alloy v1.22.1, and the role and queries were run
+against a minimal copy of the tables they use: the queries work under the role,
+which is refused on `users.email`, `games.player_name` and `failed_jobs.payload`.
 
 ---
 
@@ -69,17 +70,15 @@ The files are already on the box once this branch is deployed. Below,
 
 ```bash
 SITE=/home/forge/<your-site>
-cp $SITE/ops/grafana/sql/monitoring-role.sql /tmp/monitoring-role.sql
-nano /tmp/monitoring-role.sql          # replace CHANGE-ME-to-something-long
-sudo -u postgres psql -d <db> -f /tmp/monitoring-role.sql
-rm /tmp/monitoring-role.sql
+sudo -u postgres psql -d <db> -v ON_ERROR_STOP=1 --single-transaction < $SITE/ops/grafana/sql/monitoring-role.sql
+sudo -u postgres psql -d <db> -c '\password alloy_monitor'     # prompts for a new password
 ```
 
-Check it works and is locked down:
+Check it works and is locked down (each command prompts for that password):
 
 ```bash
-psql "postgresql://alloy_monitor:<password>@127.0.0.1:5432/<db>" -c "SELECT COUNT(*) FROM games"   # works
-psql "postgresql://alloy_monitor:<password>@127.0.0.1:5432/<db>" -c "SELECT email FROM users"     # permission denied
+psql -h 127.0.0.1 -U alloy_monitor -d <db> -c "SELECT COUNT(*) FROM games"   # works
+psql -h 127.0.0.1 -U alloy_monitor -d <db> -c "SELECT email FROM users"     # permission denied
 ```
 
 ## 4. Configure Alloy (5 min)
@@ -124,6 +123,9 @@ sudo -u alloy ls /home/forge/<your-site>/storage/logs     # should list the logs
 
 (With zero-downtime deployments, `storage` is a shared directory: grant
 the ACLs on the real path that `current/storage` points to.)
+
+Log times are read as UTC. If `APP_TIMEZONE` is set to something else, change
+`location` in the `stage.timestamp` block of `config.alloy` to match.
 
 ## 5. Start it
 
@@ -177,10 +179,11 @@ names they expect.
 - **Adding a product metric.** Add a query to `virtuafc-queries.yaml`, grant
   any new columns in `monitoring-role.sql` (and run that `GRANT` on the
   server), copy the YAML to `/etc/alloy/` and `sudo systemctl restart alloy`.
-- **"Active" means a game advanced.** It's measured with `games.updated_at`,
-  which every finished matchday bumps. `app:cleanup-games` uses the same
-  column for inactivity.
+- **"Active" means a game with at least one match played was advanced.** It
+  combines `games.updated_at` with the match milestones in `activation_events`,
+  which survive when a finished tournament is deleted. It's an approximation:
+  see the notes at the top of `virtuafc-queries.yaml`.
 - **Stuck games.** The *Stuck games* stat counts games whose processing flag
   (`matchday_advancing_at`, `career_actions_processing_at`,
-  `season_transitioning_at`, `remaining_batches_processing_at`) has been set
-  for too long. Investigate with `php artisan app:diagnose-stuck-game {game}`.
+  `season_transitioning_at`) has been set for too long. Flags older than 3 days
+  are treated as abandoned games and ignored. Investigate with `php artisan app:diagnose-stuck-game {game}`.

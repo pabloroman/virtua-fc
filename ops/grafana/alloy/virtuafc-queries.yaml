@@ -7,23 +7,39 @@
 # Every query returns aggregates only — no emails, names or ids are exported.
 # Admin accounts are excluded so your own testing doesn't inflate the numbers.
 #
-# "Active" is measured with games.updated_at: every finished matchday writes
-# the game's current_date, which bumps updated_at. app:cleanup-games uses the
-# same column to decide which games are inactive.
+# "Active" combines two signals:
+#   - games.updated_at, which every finished matchday bumps, but only for games
+#     with a first_match_played event: creating a game bumps it too.
+#   - match milestones in activation_events, which outlive the game. A finished
+#     tournament is deleted straight away and would otherwise drop its player.
+# It is an approximation: any other update to a played game also counts, and
+# deleting a save hides its activity since the last milestone.
 
 virtuafc_players:
   master: true
   cache_seconds: 300
   query: |
+    WITH activity AS (
+      SELECT user_id, occurred_at AS active_at
+      FROM activation_events
+      WHERE event IN ('first_match_played', '5_matches_played', 'season_completed', 'tournament_completed')
+      UNION ALL
+      SELECT g.user_id, g.updated_at
+      FROM games g
+      WHERE g.deleting_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM activation_events ae
+          WHERE ae.user_id = g.user_id AND ae.game_id = g.id AND ae.event = 'first_match_played'
+        )
+    )
     SELECT
-      COUNT(DISTINCT g.user_id) FILTER (WHERE g.updated_at >= now() - interval '1 day')   AS active_1d,
-      COUNT(DISTINCT g.user_id) FILTER (WHERE g.updated_at >= now() - interval '7 days')  AS active_7d,
-      COUNT(DISTINCT g.user_id) FILTER (WHERE g.updated_at >= now() - interval '30 days') AS active_30d,
-      COUNT(DISTINCT g.user_id)                                                           AS ever_played
-    FROM games g
-    JOIN users u ON u.id = g.user_id
+      COUNT(DISTINCT a.user_id) FILTER (WHERE a.active_at >= now() - interval '1 day')   AS active_1d,
+      COUNT(DISTINCT a.user_id) FILTER (WHERE a.active_at >= now() - interval '7 days')  AS active_7d,
+      COUNT(DISTINCT a.user_id) FILTER (WHERE a.active_at >= now() - interval '30 days') AS active_30d,
+      COUNT(DISTINCT a.user_id)                                                          AS ever_played
+    FROM activity a
+    JOIN users u ON u.id = a.user_id
     WHERE u.is_admin = false
-      AND g.deleting_at IS NULL
   metrics:
     - active_1d:
         usage: GAUGE
@@ -36,7 +52,7 @@ virtuafc_players:
         description: Players whose game advanced in the last 30 days
     - ever_played:
         usage: GAUGE
-        description: Players with at least one game
+        description: Players who have played at least one match, even if the game is gone
 
 virtuafc_users:
   master: true
@@ -71,7 +87,13 @@ virtuafc_games:
       g.game_mode,
       COUNT(*)                                                           AS total,
       COUNT(*) FILTER (WHERE g.created_at >= now() - interval '7 days')  AS created_7d,
-      COUNT(*) FILTER (WHERE g.updated_at >= now() - interval '7 days')  AS active_7d
+      COUNT(*) FILTER (
+        WHERE g.updated_at >= now() - interval '7 days'
+          AND EXISTS (
+            SELECT 1 FROM activation_events ae
+            WHERE ae.user_id = g.user_id AND ae.game_id = g.id AND ae.event = 'first_match_played'
+          )
+      )                                                                  AS active_7d
     FROM games g
     JOIN users u ON u.id = g.user_id
     WHERE u.is_admin = false
@@ -89,7 +111,7 @@ virtuafc_games:
         description: Games created in the last 7 days
     - active_7d:
         usage: GAUGE
-        description: Games that advanced in the last 7 days
+        description: Existing games that advanced in the last 7 days (finished tournaments are deleted, so not counted)
 
 virtuafc_funnel:
   master: true
@@ -136,7 +158,9 @@ virtuafc_logins:
 
 # Operational health: the things that used to need app:diagnose-stuck-game.
 # A game whose processing flag has been set for longer than the threshold is
-# almost certainly stuck (its job died or the worker isn't running).
+# almost certainly stuck (its job died or the worker isn't running). Flags older
+# than 3 days are ignored: some are only cleared when the player comes back, so
+# an abandoned game would otherwise keep the stat red and hide new incidents.
 virtuafc_health:
   master: true
   cache_seconds: 60
@@ -144,10 +168,11 @@ virtuafc_health:
     SELECT
       (SELECT COUNT(*) FROM failed_jobs)                                                   AS failed_jobs_total,
       (SELECT COUNT(*) FROM failed_jobs WHERE failed_at >= now() - interval '1 day')       AS failed_jobs_1d,
-      (SELECT COUNT(*) FROM games WHERE matchday_advancing_at < now() - interval '5 minutes')            AS stuck_matchday_advance,
-      (SELECT COUNT(*) FROM games WHERE career_actions_processing_at < now() - interval '10 minutes')    AS stuck_career_actions,
-      (SELECT COUNT(*) FROM games WHERE season_transitioning_at < now() - interval '30 minutes')         AS stuck_season_transition,
-      (SELECT COUNT(*) FROM games WHERE remaining_batches_processing_at < now() - interval '30 minutes') AS stuck_remaining_batches
+      COUNT(*) FILTER (WHERE matchday_advancing_at BETWEEN now() - interval '3 days' AND now() - interval '5 minutes')         AS stuck_matchday_advance,
+      COUNT(*) FILTER (WHERE career_actions_processing_at BETWEEN now() - interval '3 days' AND now() - interval '10 minutes') AS stuck_career_actions,
+      COUNT(*) FILTER (WHERE season_transitioning_at BETWEEN now() - interval '3 days' AND now() - interval '30 minutes')      AS stuck_season_transition
+    FROM games
+    WHERE deleting_at IS NULL
   metrics:
     - failed_jobs_total:
         usage: GAUGE
@@ -157,13 +182,10 @@ virtuafc_health:
         description: Jobs that failed in the last 24 hours
     - stuck_matchday_advance:
         usage: GAUGE
-        description: Games with matchday_advancing_at set for more than 5 minutes
+        description: Games with matchday_advancing_at set for more than 5 minutes (and under 3 days)
     - stuck_career_actions:
         usage: GAUGE
-        description: Games with career_actions_processing_at set for more than 10 minutes
+        description: Games with career_actions_processing_at set for more than 10 minutes (and under 3 days)
     - stuck_season_transition:
         usage: GAUGE
-        description: Games with season_transitioning_at set for more than 30 minutes
-    - stuck_remaining_batches:
-        usage: GAUGE
-        description: Games with remaining_batches_processing_at set for more than 30 minutes
+        description: Games with season_transitioning_at set for more than 30 minutes (and under 3 days)

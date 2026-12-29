@@ -5,8 +5,9 @@
 // environment variables set in /etc/default/alloy (see ops/grafana/README.md),
 // so this file can live in git unchanged.
 //
-// Everything is shipped to Grafana Cloud. Only aggregates leave the server:
-// the product metrics in virtuafc-queries.yaml are counts, never rows.
+// Everything is shipped to Grafana Cloud. The product metrics in
+// virtuafc-queries.yaml are counts, never rows. Laravel logs are shipped as
+// written, except that email addresses are redacted first.
 
 // ---------------------------------------------------------------------------
 // Destinations
@@ -40,11 +41,20 @@ loki.write "grafana_cloud" {
 
 prometheus.exporter.unix "host" { }
 
+// The dashboard and Grafana Cloud's prebuilt "Linux Server" dashboards expect
+// this job name. It has to be relabelled: the exporter already sets
+// job="integrations/unix" on its targets, which wins over a scrape's job_name.
+discovery.relabel "host" {
+	targets = prometheus.exporter.unix.host.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "integrations/node_exporter"
+	}
+}
+
 prometheus.scrape "host" {
-	targets         = prometheus.exporter.unix.host.targets
-	// This job name lets Grafana Cloud's prebuilt "Linux Server" integration
-	// dashboards pick the metrics up without extra configuration.
-	job_name        = "integrations/node_exporter"
+	targets         = discovery.relabel.host.output
 	scrape_interval = "60s"
 	forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
 }
@@ -117,10 +127,24 @@ loki.process "laravel" {
 		max_wait_time = "3s"
 	}
 
+	// Exception messages (e.g. SQL bindings) can contain email addresses.
+	stage.replace {
+		expression = "([\\w.+-]+@[\\w-]+\\.[\\w.-]+)"
+		replace    = "[email]"
+	}
+
 	// Pull the level out so errors can be filtered and counted:
 	// {job="virtuafc/laravel", level="ERROR"}
 	stage.regex {
-		expression = "^\\[[^\\]]+\\] \\w+\\.(?P<level>[A-Z]+):"
+		expression = "^\\[(?P<timestamp>[^\\]]+)\\] \\w+\\.(?P<level>[A-Z]+):"
+	}
+
+	// Use the entry's own time, so existing logs read on first start aren't
+	// recorded as new. The location must match APP_TIMEZONE.
+	stage.timestamp {
+		source   = "timestamp"
+		format   = "2006-01-02 15:04:05"
+		location = "UTC"
 	}
 
 	stage.labels {

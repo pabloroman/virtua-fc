@@ -374,7 +374,7 @@
       "type": "timeseries",
       "id": 7,
       "title": "Games active this week, by mode",
-      "description": "",
+      "description": "Existing games only: finished tournaments are deleted, so they are not counted",
       "datasource": {
         "type": "prometheus",
         "uid": "${prom}"
@@ -599,7 +599,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "max(virtuafc_health_stuck_matchday_advance) + max(virtuafc_health_stuck_career_actions) + max(virtuafc_health_stuck_season_transition) + max(virtuafc_health_stuck_remaining_batches)",
+          "expr": "max(virtuafc_health_stuck_matchday_advance) + max(virtuafc_health_stuck_career_actions) + max(virtuafc_health_stuck_season_transition)",
           "refId": "A",
           "legendFormat": "__auto"
         }
@@ -727,7 +727,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "sum(redis_key_size{key=~\".*queues:gameplay\"})",
+          "expr": "sum(redis_key_size{key=~\".*queues:gameplay\"}) or 0 * max(redis_up == 1)",
           "refId": "A",
           "legendFormat": "__auto"
         }
@@ -864,9 +864,36 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "max by (key) (redis_key_size{key=~\".*queues:[a-z]+\"})",
+          "expr": "sum(redis_key_size{key=~\".*queues:gameplay\"}) or 0 * max(redis_up == 1)",
           "refId": "A",
-          "legendFormat": "{{key}}"
+          "legendFormat": "gameplay"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "sum(redis_key_size{key=~\".*queues:setup\"}) or 0 * max(redis_up == 1)",
+          "refId": "B",
+          "legendFormat": "setup"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "sum(redis_key_size{key=~\".*queues:mail\"}) or 0 * max(redis_up == 1)",
+          "refId": "C",
+          "legendFormat": "mail"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "sum(redis_key_size{key=~\".*queues:cleanup\"}) or 0 * max(redis_up == 1)",
+          "refId": "D",
+          "legendFormat": "cleanup"
         }
       ],
       "fieldConfig": {
@@ -940,15 +967,6 @@
           "expr": "max(virtuafc_health_stuck_season_transition)",
           "refId": "C",
           "legendFormat": "Season transition"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prom}"
-          },
-          "expr": "max(virtuafc_health_stuck_remaining_batches)",
-          "refId": "D",
-          "legendFormat": "Remaining batches"
         }
       ],
       "fieldConfig": {
