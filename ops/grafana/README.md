@@ -26,7 +26,8 @@ Other personal data in a log entry (a name in an exception message, say) is
 |---|---|---|
 | `alloy/config.alloy` | `/etc/alloy/config.alloy` | What Alloy collects and where it sends it |
 | `alloy/virtuafc-queries.yaml` | `/etc/alloy/virtuafc-queries.yaml` | Product metrics as SQL (`virtuafc_*` metrics) |
-| `sql/monitoring-role.sql` | run once in `psql` | Read-only, column-scoped `alloy_monitor` role |
+| `setup.sh` | run as root, e.g. from a Forge recipe | Installs and configures everything on the server |
+| `sql/monitoring-role.sql` | run once by `setup.sh` | Read-only, column-scoped `alloy_monitor` role |
 | `dashboards/virtuafc-overview.json` | import in Grafana | The "VirtuaFC overview" dashboard |
 
 The config was validated with Alloy v1.22.1, and the role and queries were run
@@ -49,47 +50,35 @@ which is refused on `users.email`, `games.player_name` and `failed_jobs.payload`
    `metrics:write` and `logs:write`, then **Add token**. Copy the token: it
    is shown once.
 
-## 2. Install Alloy on the server (5 min)
+## 2. Set up the server (5 min)
 
-SSH in as `forge` (all commands need `sudo`):
+Deploy first, so the files are on the box, and take a database backup. Then, in
+Forge, create a **Recipe** that runs as **root** and run it on the server:
 
 ```bash
-sudo mkdir -p /etc/apt/keyrings
-wget -q -O - https://apt.grafana.com/gpg.key | gpg --dearmor | sudo tee /etc/apt/keyrings/grafana.gpg > /dev/null
-echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" | sudo tee /etc/apt/sources.list.d/grafana.list
-sudo apt-get update && sudo apt-get install -y alloy
+SITE=/home/forge/<your-site>      # .../<your-site>/current with zero-downtime deployments
+bash $SITE/ops/grafana/setup.sh $SITE
 ```
 
-Alloy uses ~100–200 MB of RAM.
+(Without Forge recipes, run the same two lines over SSH in a `sudo -i` shell.)
 
-## 3. Create the monitoring database role (2 min)
+`setup.sh` installs Alloy, creates the `alloy_monitor` database role with a
+generated password, copies the config to `/etc/alloy/`, and lets the `alloy`
+user read the Laravel logs. Check its output for warnings about the Redis
+password and timezone.
 
-The files are already on the box once this branch is deployed. Below,
-`SITE=/home/forge/<your-site>` (with zero-downtime deployments use
-`.../<your-site>/current`), and `<db>` is `DB_DATABASE` from the site's `.env`.
+Two safeguards keep monitoring from hurting the game: Alloy is capped at 400 MB
+of memory (it normally uses ~100–200 MB), and the role's queries are cancelled
+after 10 seconds.
 
-```bash
-SITE=/home/forge/<your-site>
-sudo -u postgres psql -d <db> -v ON_ERROR_STOP=1 --single-transaction < $SITE/ops/grafana/sql/monitoring-role.sql
-sudo -u postgres psql -d <db> -c '\password alloy_monitor'     # prompts for a new password
-```
+## 3. Add the credentials and start it (3 min)
 
-Check it works and is locked down (each command prompts for that password):
-
-```bash
-psql -h 127.0.0.1 -U alloy_monitor -d <db> -c "SELECT COUNT(*) FROM games"   # works
-psql -h 127.0.0.1 -U alloy_monitor -d <db> -c "SELECT email FROM users"     # permission denied
-```
-
-## 4. Configure Alloy (5 min)
+Over SSH, fill in the five `GCLOUD_` values from step 1. Don't put them in the
+recipe: Forge would store the token with it.
 
 ```bash
-sudo cp $SITE/ops/grafana/alloy/config.alloy /etc/alloy/config.alloy
-sudo cp $SITE/ops/grafana/alloy/virtuafc-queries.yaml /etc/alloy/virtuafc-queries.yaml
 sudo nano /etc/default/alloy
 ```
-
-Keep the existing lines in `/etc/default/alloy` and append:
 
 ```bash
 GCLOUD_PROM_URL="https://prometheus-prod-XX-prod-eu-west-X.grafana.net/api/prom/push"
@@ -97,43 +86,15 @@ GCLOUD_PROM_USER="123456"
 GCLOUD_LOKI_URL="https://logs-prod-XXX.grafana.net/loki/api/v1/push"
 GCLOUD_LOKI_USER="654321"
 GCLOUD_API_TOKEN="glc_..."
-VIRTUAFC_PG_DSN="postgresql://alloy_monitor:<password>@127.0.0.1:5432/<db>?sslmode=disable"
-VIRTUAFC_LOG_GLOB="/home/forge/<your-site>/storage/logs/*.log"
 ```
 
-That file now holds secrets, so lock it down:
-
 ```bash
-sudo chown root:alloy /etc/default/alloy
-sudo chmod 640 /etc/default/alloy
-```
-
-**Let Alloy read the Laravel logs.** It runs as the `alloy` user, and Forge
-home directories aren't readable by other users. Grant read access to just the
-log directory with ACLs (the `-d` default ACL covers new daily log files):
-
-```bash
-sudo apt-get install -y acl
-sudo setfacl -m u:alloy:x /home/forge /home/forge/<your-site> /home/forge/<your-site>/storage
-sudo setfacl -m u:alloy:rx /home/forge/<your-site>/storage/logs
-sudo setfacl -d -m u:alloy:r /home/forge/<your-site>/storage/logs
-sudo setfacl -m u:alloy:r /home/forge/<your-site>/storage/logs/*.log
-sudo -u alloy ls /home/forge/<your-site>/storage/logs     # should list the logs
-```
-
-(With zero-downtime deployments, `storage` is a shared directory: grant
-the ACLs on the real path that `current/storage` points to.)
-
-Log times are read as UTC. If `APP_TIMEZONE` is set to something else, change
-`location` in the `stage.timestamp` block of `config.alloy` to match.
-
-## 5. Start it
-
-```bash
-sudo systemctl enable --now alloy
+sudo systemctl enable alloy
 sudo systemctl restart alloy
 sudo journalctl -u alloy -f        # watch for errors for a minute
 ```
+
+Don't add Alloy as a Forge daemon: its package already runs it as a service.
 
 Alloy has a built-in UI showing every component's health. It only listens on
 localhost, so open it through an SSH tunnel from your laptop:
@@ -144,7 +105,7 @@ ssh -L 12345:localhost:12345 forge@<server-ip>
 
 …then browse to <http://localhost:12345>. Everything should be green.
 
-## 6. Import the dashboard
+## 4. Import the dashboard
 
 In Grafana: **Dashboards → New → Import → Upload JSON file** →
 `dashboards/virtuafc-overview.json`. Pick your `grafanacloud-…-prom` and
@@ -159,7 +120,7 @@ Optional: **Connections → Linux Server → Install dashboards** gives you
 Grafana's prebuilt node dashboards too; the config already uses the job
 names they expect.
 
-## 7. Connect Claude
+## 5. Connect Claude
 
 1. Go to <https://claude.ai/customize/connectors>, find **Grafana Cloud**,
    connect it, and enter your stack URL (`https://<stack>.grafana.net`) when
@@ -172,13 +133,18 @@ names they expect.
 
 ## Day-to-day
 
+- **Turning it off.** `sudo systemctl disable --now alloy` stops all monitoring
+  and doesn't affect the game.
+- **Config changes.** Deploys don't update `/etc/alloy/`. Run the recipe again,
+  then `sudo systemctl restart alloy`.
 - **Free tier limits.** At the time of writing the free tier includes 10k
   active metric series, 50 GB of logs and 14 days of retention
   (<https://grafana.com/pricing>). This setup should use a few thousand
   series. Check **Administration → Cost management / Usage** after a day.
 - **Adding a product metric.** Add a query to `virtuafc-queries.yaml`, grant
   any new columns in `monitoring-role.sql` (and run that `GRANT` on the
-  server), copy the YAML to `/etc/alloy/` and `sudo systemctl restart alloy`.
+  server: `setup.sh` doesn't touch an existing role), then update the config as
+  above.
 - **"Active" means a game with at least one match played was advanced.** It
   combines `games.updated_at` with the match milestones in `activation_events`,
   which survive when a finished tournament is deleted. It's an approximation:

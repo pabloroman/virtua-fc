@@ -1,8 +1,7 @@
 -- Postgres role used by Grafana Alloy on the production box.
 --
--- Run once as the postgres superuser, then set the password interactively with
--- `\password alloy_monitor` (see ops/grafana/README.md) so it never sits in a
--- file. Put the same password in VIRTUAFC_PG_DSN in /etc/default/alloy.
+-- Run once by ops/grafana/setup.sh, which then generates the password and writes
+-- it to /etc/default/alloy, so it never sits in this file.
 --
 -- The role is read-only and column-scoped: it can see exactly the columns the
 -- queries in ops/grafana/alloy/virtuafc-queries.yaml use, and nothing personal
@@ -12,6 +11,7 @@
 CREATE ROLE alloy_monitor LOGIN;
 ALTER ROLE alloy_monitor SET default_transaction_read_only = on;
 ALTER ROLE alloy_monitor CONNECTION LIMIT 3;
+ALTER ROLE alloy_monitor SET statement_timeout = '10s';
 
 -- Built-in role for database health metrics (connections, size, locks, ...).
 GRANT pg_monitor TO alloy_monitor;
