@@ -45,7 +45,7 @@
 
             @php
                 $modeTabs = [
-                    null => __('game.mode_all'),
+                    '' => __('game.mode_all'),
                     \App\Models\Game::MODE_CAREER => __('game.mode_career'),
                     \App\Models\Game::MODE_CAREER_PRO => __('game.mode_career_pro'),
                 ];
@@ -65,7 +65,7 @@
             {{-- Mode Tabs --}}
             <div class="flex border-b border-border-default overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
                 @foreach($modeTabs as $modeValue => $modeLabel)
-                    @php $isActive = $selectedMode === $modeValue; @endphp
+                    @php $isActive = ($selectedMode ?? '') === $modeValue; @endphp
                     <a href="{{ $buildUrl(['mode' => $modeValue]) }}"
                         class="px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap min-h-[44px] flex items-center
                             {{ $isActive ? 'border-accent-blue text-accent-blue' : 'border-transparent text-text-muted hover:text-text-secondary' }}">

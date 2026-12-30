@@ -25,6 +25,16 @@ class LeaderboardTest extends TestCase
         $response->assertOk();
     }
 
+    public function test_all_modes_tab_is_active_by_default(): void
+    {
+        $this->get('/leaderboard')->assertSeeInOrder([
+            'border-accent-blue text-accent-blue',
+            __('game.mode_all'),
+            'border-transparent',
+            __('game.mode_career'),
+        ]);
+    }
+
     public function test_leaderboard_shows_qualified_managers(): void
     {
         $user = User::factory()->create([

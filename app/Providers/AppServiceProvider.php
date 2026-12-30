@@ -49,6 +49,7 @@ use App\Modules\Transfer\Listeners\ProcessTransferWindowClose;
 use App\Modules\Transfer\Listeners\RollAIContractRenewals;
 use App\Modules\Transfer\Listeners\RollSalaryUnhappiness;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Event;
@@ -156,6 +157,18 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(GameDateAdvanced::class, ApplyWageGapMoraleDrip::class);
         Event::listen(GameDateAdvanced::class, RollAIContractRenewals::class);
         Event::listen(GameDateAdvanced::class, ActivateCompletedStadiumProjects::class);
+
+        // Shipped to Grafana with the rest of the log. Only the route pattern is
+        // recorded: full URLs and user details shouldn't leave the server.
+        $this->app->make(Kernel::class)->whenRequestLifecycleIsLongerThan(
+            1000,
+            fn ($startedAt, $request, $response) => Log::warning('Slow request', [
+                'method' => $request->method(),
+                'route' => $request->route()?->uri(),
+                'status' => $response->getStatusCode(),
+                'duration_ms' => (int) $startedAt->diffInMilliseconds(),
+            ]),
+        );
 
         Queue::failing(function (JobFailed $event) {
             try {

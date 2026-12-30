@@ -123,6 +123,15 @@ return [
             'handler' => NullHandler::class,
         ],
 
+        // Laravel normally registers this at runtime from 'deprecations' above,
+        // but under Octane it does so on the base app while the logger reads the
+        // request's config copy, so each worker's first deprecation failed with
+        // "Log [deprecations] is not defined" and was logged as an EMERGENCY.
+        'deprecations' => [
+            'driver' => 'stack',
+            'channels' => [env('LOG_DEPRECATIONS_CHANNEL', 'single') ?? 'null'],
+        ],
+
         'emergency' => [
             'path' => storage_path('logs/laravel.log'),
         ],
