@@ -1,7 +1,7 @@
 <form method="post" action="{{ route('profile.update') }}" class="p-5 space-y-5"
       x-data="{
           name: @js(old('name', $user->name)),
-          bio: @js(old('bio', $user->bio ?? '')),
+          bio: @js(old('bio', $user->bio) ?? ''),
           country: @js(old('country', $user->country ?? '')),
           province: @js(old('province', $user->province ?? '')),
           avatar: @js(old('avatar', $user->avatar ?? Arr::random(\App\Models\User::AVATARS))),
@@ -39,12 +39,12 @@
         <x-input-error class="mt-2" :messages="$errors->get('name')" />
     </div>
 
-    <div x-data="{ username: '{{ old('username', $user->username ?? '') }}' }">
+    <div x-data="{ username: @js(old('username', $user->username) ?? '') }">
         <x-input-label for="username" :value="__('profile.username')" />
         <x-text-input id="username" name="username" type="text" class="mt-1 block w-full" x-model="username" required autocomplete="username" />
         <div class="mt-1 flex justify-between">
             <p class="text-xs text-text-muted">{{ str_replace(':username', old('username', $user->username ?? '...'), __('profile.username_hint')) }}</p>
-            <p class="text-xs text-text-muted"><span x-text="username.length">{{ strlen(old('username', $user->username ?? '')) }}</span>/30</p>
+            <p class="text-xs text-text-muted"><span x-text="username.length">{{ strlen(old('username', $user->username) ?? '') }}</span>/30</p>
         </div>
         <x-input-error class="mt-2" :messages="$errors->get('username')" />
     </div>
@@ -61,7 +61,7 @@
                   maxlength="160"
                   x-model="bio"
                   placeholder="{{ __('profile.bio_hint') }}">{{ old('bio', $user->bio) }}</textarea>
-        <p class="mt-1 text-xs text-text-muted text-right"><span x-text="bio.length">{{ strlen(old('bio', $user->bio ?? '')) }}</span>/160</p>
+        <p class="mt-1 text-xs text-text-muted text-right"><span x-text="bio.length">{{ strlen(old('bio', $user->bio) ?? '') }}</span>/160</p>
         <x-input-error class="mt-2" :messages="$errors->get('bio')" />
     </div>
 

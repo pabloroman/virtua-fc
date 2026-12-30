@@ -1031,6 +1031,38 @@
       }
     },
     {
+      "type": "logs",
+      "id": 29,
+      "title": "Slow requests (over 1 s)",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "refId": "A",
+          "expr": "{job=\"virtuafc/laravel\", level=\"WARNING\"} |= \"Slow request\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      }
+    },
+    {
       "type": "row",
       "id": 18,
       "title": "Server (is the box oversized?)",
@@ -1039,7 +1071,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 44
+        "y": 52
       },
       "panels": []
     },
@@ -1056,7 +1088,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -1116,7 +1148,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -1176,7 +1208,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -1244,7 +1276,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -1312,7 +1344,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -1380,7 +1412,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -1440,7 +1472,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 49
+        "y": 57
       },
       "targets": [
         {
@@ -1497,7 +1529,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 49
+        "y": 57
       },
       "targets": [
         {
@@ -1561,7 +1593,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 57
+        "y": 65
       },
       "targets": [
         {
@@ -1625,7 +1657,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 57
+        "y": 65
       },
       "targets": [
         {
